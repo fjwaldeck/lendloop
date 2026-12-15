@@ -1,0 +1,30 @@
+{
+  "name": "lendloop",
+  "version": "1.0.0",
+  "private": true,
+  "description": "LendLoop: a neighbourhood tool-lending board. Next.js App Router, Clerk, Convex, n8n lending reminders.",
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "typecheck": "tsc --noEmit",
+    "test": "tsc -p tsconfig.test.json && node --test .test-build/tests",
+    "clean": "rm -rf .next .test-build"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "dependencies": {
+    "@clerk/nextjs": "7.15.0",
+    "convex": "1.51.2",
+    "next": "15.5.9",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.0",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "typescript": "5.9.3"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": ".test-build",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "target": "ES2022",
+    "types": ["node"],
+    "isolatedModules": false,
+    "incremental": false,
+    "sourceMap": false,
+    "declaration": false,
+    "plugins": []
+  },
+  "include": ["tests/**/*.ts", "lib/**/*.ts"],
+  "exclude": ["node_modules", ".test-build", "convex", "lib/auth.ts", "lib/webhooks/receive.ts"]
+}
