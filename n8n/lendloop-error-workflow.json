@@ -1,0 +1,89 @@
+{
+  "name": "LendLoop error workflow",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "ll-err-trigger-01",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [-40, 0]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst item = $input.first().json;\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET || '';\n\nif (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set');\n\nconst workflow = item.workflow || {};\nconst execution = item.execution || {};\nconst error = item.error || {};\n\nconst deliveryId = 'err_' + String(workflow.id || 'workflow') + '_' + String(execution.id || Date.now());\nconst detail = (String(workflow.name || 'workflow') + ': ' + String(error.message || 'unknown error')).slice(0, 1900);\n\nconst body = JSON.stringify({\n  kind: 'error',\n  deliveryId,\n  loanId: null,\n  status: 'failed',\n  channel: 'n8n-error',\n  sentAt: new Date().toISOString(),\n  detail,\n});\n\nconst timestamp = Math.floor(Date.now() / 1000);\nconst signature = 't=' + timestamp + ',v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\n\nreturn [{ json: { rawBody: body, signature, deliveryId, detail } }];"
+      },
+      "id": "ll-err-sign-01",
+      "name": "Sign error write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [180, 0]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LENDLOOP_BASE_URL }}/api/webhooks/n8n/error",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {}
+      },
+      "id": "ll-err-post-01",
+      "name": "Report failure to LendLoop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [400, 0],
+      "continueOnFail": true
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Sign error write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign error write-back": {
+      "main": [
+        [
+          {
+            "node": "Report failure to LendLoop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1f0b6a1e-0000-4000-8000-000000000002",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "id": "lendloop-error-workflow",
+  "tags": []
+}

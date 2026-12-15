@@ -1,0 +1,253 @@
+{
+  "name": "LendLoop lending reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop-reminder",
+        "responseMode": "onReceived",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "ll-webhook-01",
+      "name": "LendLoop reminder webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [-40, 0],
+      "webhookId": "lendloop-reminder"
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst header = headers['x-lendloop-signature'] || '';\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET || '';\nconst toleranceSeconds = 300;\n\nconst raw = item.binary && item.binary.data\n  ? Buffer.from(item.binary.data.data, 'base64').toString('utf8')\n  : JSON.stringify(item.json.body || {});\n\nconst fail = (reason) => [{ json: { valid: false, reason, payload: null } }];\n\nif (!secret) return fail('webhook secret not configured');\nif (!header) return fail('missing signature header');\n\nlet timestamp = null;\nlet provided = null;\nfor (const part of String(header).split(',')) {\n  const [key, value] = part.split('=');\n  if (key === 't') timestamp = Number(value);\n  if (key === 'v1') provided = value;\n}\n\nif (!Number.isInteger(timestamp) || !provided) return fail('malformed signature header');\n\nconst now = Math.floor(Date.now() / 1000);\nif (timestamp < now - toleranceSeconds) return fail('stale timestamp');\nif (timestamp > now + toleranceSeconds) return fail('timestamp in the future');\n\nconst expected = crypto.createHmac('sha256', secret).update(timestamp + '.' + raw).digest('hex');\nconst matches = expected.length === provided.length && crypto.timingSafeEqual(Buffer.from(expected, 'utf8'), Buffer.from(provided, 'utf8'));\nif (!matches) return fail('signature mismatch');\n\nlet payload;\ntry {\n  payload = JSON.parse(raw);\n} catch (error) {\n  return fail('body is not valid JSON');\n}\n\nif (payload.kind !== 'reminder' || !payload.deliveryId || !payload.loanId) return fail('payload is not a reminder job');\n\nreturn [{ json: { valid: true, reason: 'ok', payload } }];"
+      },
+      "id": "ll-verify-01",
+      "name": "Verify signature",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [180, 0]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "condition-valid",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "ll-if-01",
+      "name": "Signature valid?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2,
+      "position": [400, 0]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "assign-to",
+              "name": "toEmail",
+              "value": "={{ $env.LENDLOOP_NOTIFY_EMAIL }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-subject",
+              "name": "subject",
+              "value": "={{ 'LendLoop: ' + $json.payload.toolTitle + ' is due back ' + String($json.payload.dueAt).slice(0, 10) }}",
+              "type": "string"
+            },
+            {
+              "id": "assign-html",
+              "name": "html",
+              "value": "={{ '<p>Hi ' + $json.payload.borrowerName + ',</p><p>Your loan of <strong>' + $json.payload.toolTitle + '</strong> from ' + $json.payload.lenderName + ' is due back on ' + String($json.payload.dueAt).slice(0, 10) + '.</p><p>Reply to ' + $json.payload.lenderName + ' to arrange the hand-back.</p><p style=\"color:#7a6f5f;font-size:12px\">Sent by LendLoop reminder ' + $json.payload.deliveryId + '</p>' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "ll-compose-01",
+      "name": "Compose reminder email",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [620, -120]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.LENDLOOP_FROM_EMAIL }}",
+        "toEmail": "={{ $json.toEmail }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "html",
+        "html": "={{ $json.html }}",
+        "options": {}
+      },
+      "credentials": {
+        "smtp": {
+          "id": "REPLACE_WITH_SMTP_CREDENTIAL_ID",
+          "name": "LendLoop SMTP"
+        }
+      },
+      "id": "ll-email-01",
+      "name": "Send reminder email",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [840, -120]
+    },
+    {
+      "parameters": {
+        "jsCode": "const crypto = require('crypto');\n\nconst item = $input.first().json;\nconst payload = item.payload || {};\nconst secret = $env.LENDLOOP_WEBHOOK_SECRET || '';\n\nif (!secret) throw new Error('LENDLOOP_WEBHOOK_SECRET is not set');\n\n// Signed as an exact string and posted byte-for-byte, so the app can verify the\n// signature over the raw request body rather than a re-serialised copy.\nconst body = JSON.stringify({\n  kind: 'reminder',\n  deliveryId: payload.deliveryId,\n  loanId: payload.loanId,\n  status: 'sent',\n  channel: 'email',\n  sentAt: new Date().toISOString(),\n  detail: payload.toolTitle ? 'reminder for ' + payload.toolTitle : null,\n});\n\nconst timestamp = Math.floor(Date.now() / 1000);\nconst signature = 't=' + timestamp + ',v1=' + crypto.createHmac('sha256', secret).update(timestamp + '.' + body).digest('hex');\n\nreturn [{ json: { rawBody: body, signature, deliveryId: payload.deliveryId } }];"
+      },
+      "id": "ll-sign-01",
+      "name": "Sign write-back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [1060, -120]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.LENDLOOP_BASE_URL }}/api/webhooks/n8n/writeback",
+        "authentication": "none",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            },
+            {
+              "name": "x-lendloop-signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {}
+      },
+      "id": "ll-writeback-01",
+      "name": "Write back to LendLoop",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1280, -120]
+    },
+    {
+      "parameters": {
+        "errorMessage": "={{ 'LendLoop rejected the request: ' + $json.reason }}"
+      },
+      "id": "ll-reject-01",
+      "name": "Reject request",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [620, 120]
+    }
+  ],
+  "connections": {
+    "LendLoop reminder webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify signature",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify signature": {
+      "main": [
+        [
+          {
+            "node": "Signature valid?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Signature valid?": {
+      "main": [
+        [
+          {
+            "node": "Compose reminder email",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Reject request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Compose reminder email": {
+      "main": [
+        [
+          {
+            "node": "Send reminder email",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send reminder email": {
+      "main": [
+        [
+          {
+            "node": "Sign write-back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign write-back": {
+      "main": [
+        [
+          {
+            "node": "Write back to LendLoop",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "lendloop-error-workflow"
+  },
+  "staticData": null,
+  "pinData": {},
+  "versionId": "1f0b6a1e-0000-4000-8000-000000000001",
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "id": "lendloop-reminders-workflow",
+  "tags": []
+}
