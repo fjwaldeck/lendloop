@@ -4,6 +4,7 @@ import { REMINDER_LEAD_DAYS, buildDueReminders, daysUntil, reminderDeliveryId } 
 import type { Loan } from "../lib/data/types";
 
 const NOW = "2026-12-15T15:00:00.000Z";
+const DUE = "2026-12-16T09:00:00.000Z";
 
 function loan(overrides: Partial<Loan> = {}): Loan {
   return {
@@ -14,7 +15,7 @@ function loan(overrides: Partial<Loan> = {}): Loan {
     borrowerName: "Ada",
     lenderId: "demo-sam",
     lenderName: "Sam",
-    dueAt: "2026-12-16T09:00:00.000Z",
+    dueAt: DUE,
     status: "lent",
     createdAt: "2026-12-10T09:00:00.000Z",
     reminderSentAt: null,
@@ -30,9 +31,9 @@ test("calendar days, not elapsed milliseconds", () => {
 });
 
 test("the delivery id is stable per loan and due date", () => {
-  assert.equal(reminderDeliveryId("loan-1", "2026-12-16T09:00:00.000Z"), "rem_loan-1_2026-12-16");
+  assert.equal(reminderDeliveryId("loan-1", DUE), "rem_loan-1_2026-12-16");
   assert.equal(
-    reminderDeliveryId("loan-1", "2026-12-16T09:00:00.000Z"),
+    reminderDeliveryId("loan-1", DUE),
     reminderDeliveryId("loan-1", "2026-12-16T21:45:00.000Z"),
   );
 });
@@ -64,10 +65,23 @@ test("loans beyond the lead window, overdue or not lent are skipped", () => {
 
 test("a loan already reminded is skipped, even inside the window", () => {
   const loans: Loan[] = [
+    // Already marked as reminded at some point.
     loan({ id: "reminded-at", reminderSentAt: "2026-12-15T09:00:00.000Z" }),
-    loan({ id: "reminded-id", lastReminderDeliveryId: "rem_loan-1_2026-12-16" }),
+    // This exact delivery id is already on the loan, so a retry must not re-send.
+    loan({ id: "reminded-id", lastReminderDeliveryId: reminderDeliveryId("reminded-id", DUE) }),
   ];
   assert.deepEqual(buildDueReminders(loans, NOW), []);
+});
+
+test("a reminder recorded under a stale delivery id does not block a new one", () => {
+  // Same loan id, same due date, different delivery id: the guard is about the id,
+  // not about the presence of any id at all.
+  const loans: Loan[] = [
+    loan({ id: "stale-id", lastReminderDeliveryId: "rem_stale-id_2026-12-01" }),
+  ];
+  const jobs = buildDueReminders(loans, NOW);
+  assert.equal(jobs.length, 1);
+  assert.equal(jobs[0].deliveryId, "rem_stale-id_2026-12-16");
 });
 
 test("the lead window is configurable and defaults to two days", () => {
